@@ -1,1 +1,525 @@
 
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Fruit Samurai</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            touch-action: none;
+            user-select: none;
+            -webkit-user-select: none;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+        canvas {
+            display: block;
+        }
+    </style>
+</head>
+<body class="bg-gray-900 text-white h-screen overflow-hidden flex flex-col justify-center items-center select-none">
+
+    <!-- Canvas Utama Game -->
+    <canvas id="gameCanvas" class="w-full h-full absolute top-0 left-0 z-0"></canvas>
+
+    <!-- Overlay UI (Skor & Nyawa) -->
+    <div id="uiOverlay" class="absolute top-4 left-4 right-4 flex justify-between items-center z-10 pointer-events-none">
+        <div class="bg-black/40 backdrop-blur-md px-4 py-2 rounded-xl border border-white/10 shadow-lg">
+            <span class="text-gray-400 text-sm font-bold uppercase tracking-wider block">Skor</span>
+            <span id="scoreText" class="text-3xl font-extrabold text-amber-400">0</span>
+        </div>
+        
+        <div id="livesContainer" class="flex gap-2 bg-black/40 backdrop-blur-md px-4 py-2 rounded-xl border border-white/10 shadow-lg">
+            <span class="heart text-red-500 text-2xl">❤️</span>
+            <span class="heart text-red-500 text-2xl">❤️</span>
+            <span class="heart text-red-500 text-2xl">❤️</span>
+        </div>
+    </div>
+
+    <!-- Screen Start / Game Over -->
+    <div id="menuModal" class="absolute inset-0 bg-black/80 backdrop-blur-sm z-20 flex flex-col justify-center items-center p-6 text-center">
+        <h1 id="menuTitle" class="text-5xl md:text-7xl font-black text-transparent bg-clip-text bg-gradient-to-r from-red-500 via-amber-400 to-yellow-500 mb-2 drop-shadow-lg">
+            FRUIT SAMURAI
+        </h1>
+        <p id="menuSubtitle" class="text-gray-300 text-base md:text-lg mb-8 max-w-md">
+            Sabet buah-buahan yang terbang dengan jarimu atau kursor mouse. Hindari bom dan jangan biarkan buah jatuh!
+        </p>
+
+        <div id="finalScoreBox" class="hidden mb-6 bg-white/10 p-4 rounded-xl border border-white/20">
+            <p class="text-gray-300 text-sm">Skor Akhir Kamu</p>
+            <p id="finalScoreText" class="text-4xl font-black text-amber-400">0</p>
+        </div>
+
+        <button id="startButton" class="px-8 py-4 bg-gradient-to-r from-red-600 to-amber-500 hover:from-red-500 hover:to-amber-400 text-white font-extrabold text-xl rounded-2xl shadow-xl transform hover:scale-105 transition-all duration-200 cursor-pointer pointer-events-auto">
+            MULAI BERMAIN
+        </button>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // State Game
+        let isPlaying = false;
+        let score = 0;
+        let lives = 3;
+        let fruits = [];
+        let particles = [];
+        let bladeTrail = [];
+        let spawnInterval = null;
+        let animationFrameId = null;
+
+        // Tipe Buah & Properti
+        const FRUIT_TYPES = [
+            { name: 'Semangka', emoji: '🍉', color: '#ef4444', radius: 35 },
+            { name: 'Apel', emoji: '🍎', color: '#dc2626', radius: 28 },
+            { name: 'Jeruk', emoji: '🍊', color: '#f97316', radius: 30 },
+            { name: 'Pisang', emoji: '🍌', color: '#eab308', radius: 32 },
+            { name: 'Nanas', emoji: '🍍', color: '#ca8a04', radius: 35 },
+            { name: 'Anggur', emoji: '🍇', color: '#a855f7', radius: 25 },
+            { name: 'Strawberry', emoji: '🍓', color: '#f43f5e', radius: 24 }
+        ];
+
+        // Resize Canvas ke Layar Penuh
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        // Audio Synth untuk Efek Suara Sederhana (Web Audio API)
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        
+        function playSwooshSound() {
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(400, audioCtx.currentTime);
+            osc.frequency.exponentialRampToValueAtTime(80, audioCtx.currentTime + 0.1);
+            gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
+            gain.gain.linearRampToValueAtTime(0.01, audioCtx.currentTime + 0.1);
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start();
+            osc.stop(audioCtx.currentTime + 0.1);
+        }
+
+        function playSliceSound() {
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(800, audioCtx.currentTime);
+            osc.frequency.exponentialRampToValueAtTime(200, audioCtx.currentTime + 0.15);
+            gain.gain.setValueAtTime(0.2, audioCtx.currentTime);
+            gain.gain.linearRampToValueAtTime(0.01, audioCtx.currentTime + 0.15);
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start();
+            osc.stop(audioCtx.currentTime + 0.15);
+        }
+
+        function playExplosionSound() {
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(120, audioCtx.currentTime);
+            osc.frequency.exponentialRampToValueAtTime(30, audioCtx.currentTime + 0.4);
+            gain.gain.setValueAtTime(0.4, audioCtx.currentTime);
+            gain.gain.linearRampToValueAtTime(0.01, audioCtx.currentTime + 0.4);
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start();
+            osc.stop(audioCtx.currentTime + 0.4);
+        }
+
+        // Kelas Item (Buah / Bom)
+        class Item {
+            constructor() {
+                this.isBomb = Math.random() < 0.18; // 18% peluang muncul bom
+                this.fruitType = FRUIT_TYPES[Math.floor(Math.random() * FRUIT_TYPES.length)];
+                this.radius = this.isBomb ? 30 : this.fruitType.radius;
+                
+                // Posisi Awal di Bawah Layar
+                this.x = Math.random() * (canvas.width - 100) + 50;
+                this.y = canvas.height + this.radius;
+
+                // Kecepatan & Lemparan
+                const targetX = canvas.width / 2 + (Math.random() - 0.5) * 300;
+                const distanceX = targetX - this.x;
+                this.vx = distanceX * 0.015;
+                this.vy = -(Math.random() * 4 + 13); // Daya dorong ke atas
+
+                this.gravity = 0.28;
+                this.rotation = Math.random() * Math.PI * 2;
+                this.vRot = (Math.random() - 0.5) * 0.1;
+                
+                this.sliced = false;
+                this.sliceAngle = 0;
+                this.halves = [];
+            }
+
+            update() {
+                if (!this.sliced) {
+                    this.x += this.vx;
+                    this.y += this.vy;
+                    this.vy += this.gravity;
+                    this.rotation += this.vRot;
+                } else {
+                    // Update pergerakan 2 bagian buah setelah dipotong
+                    this.halves.forEach(half => {
+                        half.x += half.vx;
+                        half.y += half.vy;
+                        half.vy += this.gravity;
+                        half.rotation += half.vRot;
+                    });
+                }
+            }
+
+            draw() {
+                ctx.save();
+                if (!this.sliced) {
+                    ctx.translate(this.x, this.y);
+                    ctx.rotate(this.rotation);
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+                    
+                    if (this.isBomb) {
+                        ctx.font = '50px sans-serif';
+                        ctx.fillText('💣', 0, 0);
+                        // Efek Percikan Bom
+                        ctx.fillStyle = '#f59e0b';
+                        ctx.beginPath();
+                        ctx.arc(15, -20, 4 + Math.random() * 3, 0, Math.PI * 2);
+                        ctx.fill();
+                    } else {
+                        ctx.font = `${this.radius * 1.6}px sans-serif`;
+                        ctx.fillText(this.fruitType.emoji, 0, 0);
+                    }
+                } else {
+                    // Gambar 2 bagian terpisa
+                    this.halves.forEach(half => {
+                        ctx.save();
+                        ctx.translate(half.x, half.y);
+                        ctx.rotate(half.rotation);
+                        ctx.textAlign = 'center';
+                        ctx.textBaseline = 'middle';
+                        ctx.font = `${this.radius * 1.5}px sans-serif`;
+
+                        // Crop stengah emoji/grafik dengan clipping
+                        ctx.beginPath();
+                        ctx.rect(half.side === 'left' ? -this.radius * 2 : 0, -this.radius * 2, this.radius * 2, this.radius * 4);
+                        ctx.clip();
+
+                        ctx.fillText(this.fruitType.emoji, 0, 0);
+                        ctx.restore();
+                    });
+                }
+                ctx.restore();
+            }
+
+            slice(angle) {
+                if (this.sliced) return;
+                this.sliced = true;
+                this.sliceAngle = angle;
+
+                if (this.isBomb) {
+                    playExplosionSound();
+                    createExplosion(this.x, this.y);
+                    takeDamage();
+                } else {
+                    playSliceSound();
+                    score += 10;
+                    updateScoreDisplay();
+                    createJuiceParticles(this.x, this.y, this.fruitType.color);
+
+                    // Buat 2 potong setengah bagian
+                    const speed = 3;
+                    const cos = Math.cos(angle + Math.PI / 2);
+                    const sin = Math.sin(angle + Math.PI / 2);
+
+                    this.halves = [
+                        {
+                            x: this.x, y: this.y,
+                            vx: this.vx - cos * speed,
+                            vy: this.vy - sin * speed,
+                            rotation: this.rotation,
+                            vRot: -0.08,
+                            side: 'left'
+                        },
+                        {
+                            x: this.x, y: this.y,
+                            vx: this.vx + cos * speed,
+                            vy: this.vy + sin * speed,
+                            rotation: this.rotation,
+                            vRot: 0.08,
+                            side: 'right'
+                        }
+                    ];
+                }
+            }
+
+            isOutOfBounds() {
+                if (!this.sliced) {
+                    return this.y > canvas.height + 50 && this.vy > 0;
+                } else {
+                    return this.halves.every(h => h.y > canvas.height + 50);
+                }
+            }
+        }
+
+        // Kelas Partikel (Efek Jus / Ledakan)
+        class Particle {
+            constructor(x, y, color, speed = 8) {
+                this.x = x;
+                this.y = y;
+                this.color = color;
+                this.radius = Math.random() * 4 + 2;
+                const angle = Math.random() * Math.PI * 2;
+                this.vx = Math.cos(angle) * (Math.random() * speed);
+                this.vy = Math.sin(angle) * (Math.random() * speed);
+                this.gravity = 0.15;
+                this.alpha = 1;
+                this.decay = Math.random() * 0.03 + 0.015;
+            }
+
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                this.vy += this.gravity;
+                this.alpha -= this.decay;
+            }
+
+            draw() {
+                ctx.save();
+                ctx.globalAlpha = Math.max(0, this.alpha);
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+
+        function createJuiceParticles(x, y, color) {
+            for (let i = 0; i < 20; i++) {
+                particles.push(new Particle(x, y, color, 6));
+            }
+        }
+
+        function createExplosion(x, y) {
+            for (let i = 0; i < 40; i++) {
+                const colors = ['#f97316', '#ef4444', '#eab308', '#ffffff'];
+                const color = colors[Math.floor(Math.random() * colors.length)];
+                particles.push(new Particle(x, y, color, 12));
+            }
+        }
+
+        // Jalur Sabetan Pedang (Blade Trail)
+        function addBladePoint(x, y) {
+            bladeTrail.push({ x, y, time: Date.now() });
+        }
+
+        function updateBladeTrail() {
+            const now = Date.now();
+            bladeTrail = bladeTrail.filter(p => now - p.time < 150); // Simpan poin selama 150ms
+        }
+
+        function drawBladeTrail() {
+            if (bladeTrail.length < 2) return;
+
+            ctx.save();
+            ctx.beginPath();
+            ctx.moveTo(bladeTrail[0].x, bladeTrail[0].y);
+
+            for (let i = 1; i < bladeTrail.length; i++) {
+                const p1 = bladeTrail[i - 1];
+                const p2 = bladeTrail[i];
+                const xc = (p1.x + p2.x) / 2;
+                const yc = (p1.y + p2.y) / 2;
+                ctx.quadraticCurveTo(p1.x, p1.y, xc, yc);
+            }
+
+            ctx.strokeStyle = '#e0f2fe';
+            ctx.lineWidth = 6;
+            ctx.lineCap = 'round';
+            ctx.shadowColor = '#38bdf8';
+            ctx.shadowBlur = 12;
+            ctx.stroke();
+            ctx.restore();
+        }
+
+        // Cek Benturan Sabetan dengan Buah
+        function checkIntersections() {
+            if (bladeTrail.length < 2) return;
+
+            const p1 = bladeTrail[bladeTrail.length - 2];
+            const p2 = bladeTrail[bladeTrail.length - 1];
+
+            fruits.forEach(item => {
+                if (item.sliced) return;
+
+                // Hitung jarak dari titik tengah buah ke garis sabetan
+                const dist = distToSegment(item, p1, p2);
+                if (dist < item.radius) {
+                    const angle = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+                    item.slice(angle);
+                }
+            });
+        }
+
+        function distToSegment(p, v, w) {
+            const l2 = (v.x - w.x) ** 2 + (v.y - w.y) ** 2;
+            if (l2 === 0) return Math.hypot(p.x - v.x, p.y - v.y);
+            let t = ((p.x - v.x) * (w.x - v.x) + (p.y - v.y) * (w.y - v.y)) / l2;
+            t = Math.max(0, Math.min(1, t));
+            return Math.hypot(p.x - (v.x + t * (w.x - v.x)), p.y - (v.y + t * (w.y - v.y)));
+        }
+
+        // Kontrol Input (Mouse & Touch)
+        let isMouseDown = false;
+
+        window.addEventListener('mousedown', (e) => {
+            isMouseDown = true;
+            addBladePoint(e.clientX, e.clientY);
+            playSwooshSound();
+        });
+
+        window.addEventListener('mousemove', (e) => {
+            if (isMouseDown && isPlaying) {
+                addBladePoint(e.clientX, e.clientY);
+            }
+        });
+
+        window.addEventListener('mouseup', () => {
+            isMouseDown = false;
+        });
+
+        window.addEventListener('touchstart', (e) => {
+            isMouseDown = true;
+            const touch = e.touches[0];
+            addBladePoint(touch.clientX, touch.clientY);
+            playSwooshSound();
+        });
+
+        window.addEventListener('touchmove', (e) => {
+            if (isPlaying && e.touches.length > 0) {
+                const touch = e.touches[0];
+                addBladePoint(touch.clientX, touch.clientY);
+            }
+        });
+
+        window.addEventListener('touchend', () => {
+            isMouseDown = false;
+        });
+
+        // Manajemen Skor & Nyawa
+        function updateScoreDisplay() {
+            document.getElementById('scoreText').innerText = score;
+        }
+
+        function updateLivesDisplay() {
+            const container = document.getElementById('livesContainer');
+            container.innerHTML = '';
+            for (let i = 0; i < 3; i++) {
+                const heart = document.createElement('span');
+                heart.className = 'text-2xl transition-all duration-300';
+                heart.innerText = i < lives ? '❤️' : '🖤';
+                container.appendChild(heart);
+            }
+        }
+
+        function takeDamage() {
+            lives--;
+            updateLivesDisplay();
+            
+            // Efek Flash Merah Saat Kena Bom / Kehilangan Nyawa
+            const overlay = document.createElement('div');
+            overlay.className = 'absolute inset-0 bg-red-600/30 z-30 pointer-events-none transition-opacity duration-300';
+            document.body.appendChild(overlay);
+            setTimeout(() => overlay.remove(), 200);
+
+            if (lives <= 0) {
+                gameOver();
+            }
+        }
+
+        // Spawn Buah Berkala
+        function spawnBatch() {
+            if (!isPlaying) return;
+            
+            const count = Math.floor(Math.random() * 3) + 1; // Spawn 1-3 buah sekaligus
+            for (let i = 0; i < count; i++) {
+                setTimeout(() => {
+                    if (isPlaying) fruits.push(new Item());
+                }, i * 200);
+            }
+        }
+
+        // Game Loop Utama
+        function gameLoop() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Update & Draw Buah
+            for (let i = fruits.length - 1; i >= 0; i--) {
+                const item = fruits[i];
+                item.update();
+                item.draw();
+
+                // Cek jika buah jatuh tanpa dipotong
+                if (item.isOutOfBounds()) {
+                    if (!item.sliced && !item.isBomb) {
+                        takeDamage();
+                    }
+                    fruits.splice(i, 1);
+                }
+            }
+
+            // Update & Draw Partikel
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i];
+                p.update();
+                p.draw();
+                if (p.alpha <= 0) particles.splice(i, 1);
+            }
+
+            // Update Sabetan Pedang
+            updateBladeTrail();
+            drawBladeTrail();
+            checkIntersections();
+
+            if (isPlaying) {
+                animationFrameId = requestAnimationFrame(gameLoop);
+            }
+        }
+
+        // Start & Game Over
+        function startGame() {
+            isPlaying = true;
+            score = 0;
+            lives = 3;
+            fruits = [];
+            particles = [];
+            bladeTrail = [];
+
+            updateScoreDisplay();
+            updateLivesDisplay();
+
+            document.getElementById('menuModal').classList.add('hidden');
+            
+            if (spawnInterval) clearInterval(spawnInterval);
+            spawnInterval = setInterval(spawnBatch, 1800);
+
+            if (animationFrameId) cancelAnimationFrame(animationFrameId);
+            gameLoop();
+        }
+
+        function gameOver() {
+            isPlaying = false;
+            clearInterval(spawnInterval);
+
+            document.getElementById('menuTitle').innerText =
